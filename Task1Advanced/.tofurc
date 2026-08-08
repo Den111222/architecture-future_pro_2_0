@@ -1,0 +1,9 @@
+provider_installation {
+  network_mirror {
+    url = "https://terraform-mirror.yandexcloud.net/"
+    include = ["hashicorp/aws", "kreuzwerker/docker"]
+  }
+  direct {
+    exclude = ["hashicorp/aws", "kreuzwerker/docker"]
+  }
+}

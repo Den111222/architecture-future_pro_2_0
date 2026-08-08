@@ -1,0 +1,134 @@
+image: ghcr.io/opentofu/opentofu:latest
+
+variables:
+  TOFU_VERSION: "1.6.0"
+  MINIO_ENDPOINT: "http://minio:9000"
+  MINIO_ACCESS_KEY: "minioadmin"
+  MINIO_SECRET_KEY: "minioadmin"
+  AWS_ACCESS_KEY_ID: "test"
+  AWS_SECRET_ACCESS_KEY: "test"
+  AWS_DEFAULT_REGION: "us-east-1"
+
+stages:
+  - validate
+  - plan
+  - apply
+  - destroy
+
+workflow:
+  rules:
+    - if: $CI_MERGE_REQUEST_ID
+      variables:
+        ACTION: "plan"
+    - if: $CI_COMMIT_BRANCH == "main"
+      variables:
+        ACTION: "apply"
+    - if: $CI_COMMIT_TAG
+      variables:
+        ACTION: "apply"
+
+.validate:
+  stage: validate
+  script:
+    - tofu fmt -check -recursive
+    - tofu validate
+  only:
+    - merge_requests
+    - main
+    - develop
+
+.plan:
+  stage: plan
+  script:
+    - tofu init
+    - tofu plan -out=tfplan
+  artifacts:
+    paths:
+      - tfplan
+    expire_in: 7 days
+  only:
+    - merge_requests
+    - main
+    - develop
+
+.apply:
+  stage: apply
+  script:
+    - tofu init
+    - tofu apply -auto-approve tfplan
+  only:
+    - main
+  when: manual
+
+.destroy:
+  stage: destroy
+  script:
+    - tofu init
+    - tofu destroy -auto-approve
+  only:
+    - main
+  when: manual
+
+dev:validate:
+  extends: .validate
+  variables:
+    ENVIRONMENT: "dev"
+
+dev:plan:
+  extends: .plan
+  variables:
+    ENVIRONMENT: "dev"
+
+dev:apply:
+  extends: .apply
+  variables:
+    ENVIRONMENT: "dev"
+
+dev:destroy:
+  extends: .destroy
+  variables:
+    ENVIRONMENT: "dev"
+
+stage:validate:
+  extends: .validate
+  variables:
+    ENVIRONMENT: "stage"
+  only:
+    - main
+
+stage:plan:
+  extends: .plan
+  variables:
+    ENVIRONMENT: "stage"
+  only:
+    - main
+
+stage:apply:
+  extends: .apply
+  variables:
+    ENVIRONMENT: "stage"
+  only:
+    - main
+  when: manual
+
+prod:validate:
+  extends: .validate
+  variables:
+    ENVIRONMENT: "prod"
+  only:
+    - main
+
+prod:plan:
+  extends: .plan
+  variables:
+    ENVIRONMENT: "prod"
+  only:
+    - main
+
+prod:apply:
+  extends: .apply
+  variables:
+    ENVIRONMENT: "prod"
+  only:
+    - main
+  when: manual
