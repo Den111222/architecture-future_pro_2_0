@@ -1,0 +1,68 @@
+pipeline {
+    agent any
+
+    triggers {
+        pollSCM('H/2 * * * *')
+    }
+
+    environment {
+        PROJECT_PATH = '/workspace'
+        TOFU_RC = '/workspace/.tofurc'
+    }
+
+    stages {
+        stage('Start MiniStack & MinIO') {
+            when {
+                branch 'dev'
+            }
+            steps {
+                sh '''
+                    cd ${PROJECT_PATH}
+                    docker-compose up -d --build
+                    docker cp ${PROJECT_PATH}/. tofu:/workspace/
+                    docker cp ${TOFU_RC} tofu:/root/.tofurc
+                '''
+            }
+        }
+
+        stage('Generate SSH Keys') {
+            steps {
+                sh '''
+                    cd ${PROJECT_PATH}
+                    docker exec tofu sh -c "rm -f /root/.ssh/id_rsa /root/.ssh/id_rsa.pub && ssh-keygen -t rsa -b 2048 -f /root/.ssh/id_rsa -N ''"
+                '''
+            }
+        }
+
+        stage('OpenTofu Init') {
+            steps {
+                sh '''
+                    cd ${PROJECT_PATH}
+                    docker exec tofu tofu -chdir=envs/dev init
+                '''
+            }
+        }
+
+        stage('OpenTofu Plan') {
+            steps {
+                sh '''
+                    cd ${PROJECT_PATH}
+                    docker exec tofu tofu -chdir=envs/dev plan
+                '''
+            }
+        }
+
+        stage('OpenTofu Apply') {
+            when {
+                branch 'main'
+            }
+            steps {
+                input message: 'Apply infrastructure?', ok: 'Yes'
+                sh '''
+                    cd ${PROJECT_PATH}
+                    docker exec tofu tofu -chdir=envs/dev apply -auto-approve
+                '''
+            }
+        }
+    }
+}

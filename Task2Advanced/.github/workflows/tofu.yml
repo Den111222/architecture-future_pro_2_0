@@ -1,0 +1,128 @@
+name: OpenTofu CI/CD Pipeline
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - stage
+          - prod
+      action:
+        description: 'Action to perform'
+        required: true
+        default: 'plan'
+        type: choice
+        options:
+          - plan
+          - apply
+          - destroy
+
+env:
+  TOFU_VERSION: '1.6.0'
+  MINIO_ENDPOINT: ${{ secrets.MINIO_ENDPOINT || 'http://minio:9000' }}
+  MINIO_ACCESS_KEY: ${{ secrets.MINIO_ACCESS_KEY || 'minioadmin' }}
+  MINIO_SECRET_KEY: ${{ secrets.MINIO_SECRET_KEY || 'minioadmin' }}
+  AWS_ACCESS_KEY_ID: 'test'
+  AWS_SECRET_ACCESS_KEY: 'test'
+  AWS_DEFAULT_REGION: 'us-east-1'
+
+jobs:
+  tofu:
+    name: "OpenTofu - ${{ github.event.inputs.environment || 'dev' }}"
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || 'dev' }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup OpenTofu
+      uses: opentofu/setup-opentofu@v1
+      with:
+        tofu_version: ${{ env.TOFU_VERSION }}
+
+    - name: Configure backend for environment
+      run: |
+        ENV="${{ github.event.inputs.environment || 'dev' }}"
+        cat > backend.tf << EOF
+        terraform {
+          backend "s3" {
+            bucket                      = "tf-state"
+            key                         = "${ENV}/terraform.tfstate"
+            region                      = "us-east-1"
+            endpoint                    = "${{ env.MINIO_ENDPOINT }}"
+            access_key                  = "${{ env.MINIO_ACCESS_KEY }}"
+            secret_key                  = "${{ env.MINIO_SECRET_KEY }}"
+            force_path_style            = true
+            skip_credentials_validation = true
+            skip_metadata_api_check     = true
+            skip_region_validation      = true
+          }
+        }
+        EOF
+
+    - name: Initialize OpenTofu
+      run: |
+        cd envs/${{ github.event.inputs.environment || 'dev' }}
+        tofu init
+
+    - name: Validate configuration
+      run: |
+        cd envs/${{ github.event.inputs.environment || 'dev' }}
+        tofu validate
+
+    - name: Check formatting
+      run: |
+        tofu fmt -check -recursive
+
+    - name: OpenTofu Plan
+      id: plan
+      if: github.event.inputs.action == 'plan' || github.event_name == 'pull_request'
+      run: |
+        cd envs/${{ github.event.inputs.environment || 'dev' }}
+        tofu plan -out=tfplan
+
+    - name: Upload Plan Artifact
+      if: steps.plan.outcome == 'success'
+      uses: actions/upload-artifact@v4
+      with:
+        name: tfplan-${{ github.run_id }}-${{ github.event.inputs.environment || 'dev' }}
+        path: envs/${{ github.event.inputs.environment || 'dev' }}/tfplan
+
+    - name: OpenTofu Apply
+      if: github.event.inputs.action == 'apply' && github.event_name == 'workflow_dispatch'
+      run: |
+        cd envs/${{ github.event.inputs.environment || 'dev' }}
+        tofu apply -auto-approve tfplan
+
+    - name: OpenTofu Destroy
+      if: github.event.inputs.action == 'destroy' && github.event_name == 'workflow_dispatch'
+      run: |
+        cd envs/${{ github.event.inputs.environment || 'dev' }}
+        tofu destroy -auto-approve
+
+    - name: Comment PR with Plan
+      if: github.event_name == 'pull_request'
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          const planOutput = fs.readFileSync('plan.txt', 'utf8');
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: `## OpenTofu Plan Output (${process.env.ENV || 'dev'})\n\n\`\`\`\n${planOutput}\n\`\`\``
+          });

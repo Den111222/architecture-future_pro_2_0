@@ -1,0 +1,114 @@
+services:
+  ministack-dev:
+    image: ministackorg/ministack:latest
+    container_name: ministack-dev
+    ports:
+      - "4566:4566"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_DEFAULT_REGION=us-east-1
+    networks:
+      - tf-network
+
+  ministack-stage:
+    image: ministackorg/ministack:latest
+    container_name: ministack-stage
+    ports:
+      - "4567:4566"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_DEFAULT_REGION=us-east-1
+    networks:
+      - tf-network
+
+  ministack-prod:
+    image: ministackorg/ministack:latest
+    container_name: ministack-prod
+    ports:
+      - "4568:4566"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_DEFAULT_REGION=us-east-1
+    networks:
+      - tf-network
+
+  minio:
+    image: minio/minio:latest
+    container_name: minio
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+    command: server /data --console-address ":9001"
+#    volumes:
+#      - ./minio-data:/data
+    networks:
+      - tf-network
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mc:
+    image: minio/mc:latest
+    container_name: mc
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+      sleep 5;
+      mc alias set local http://minio:9000 minioadmin minioadmin;
+      mc mb local/tf-state;
+      mc anonymous set public local/tf-state;
+      tail -f /dev/null
+      "
+    networks:
+      - tf-network
+
+  tofu:
+    image: ghcr.io/opentofu/opentofu:latest
+    container_name: tofu
+    working_dir: /workspace
+    volumes:
+#      - ./:/workspace
+#      - ${PROJECT_PATH}:/workspace
+#      - ~/.ssh:/root/.ssh
+#      - ${ROOT_SSH}:/root/.ssh
+#      - ./.tofurc:/root/.tofurc
+#      - ${TofuRC}:/root/.tofurc
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_DEFAULT_REGION=us-east-1
+      - TF_CLI_CONFIG_FILE=/root/.tofurc
+    networks:
+      - tf-network
+    depends_on:
+      - ministack-dev
+      - minio
+      - mc
+    entrypoint: [ "/bin/sh" ]
+    command: [ "-c", "tail -f /dev/null" ]
+    stdin_open: true
+    tty: true
+
+networks:
+  tf-network:
+    driver: bridge
+
+#volumes:
+#  minio-data:
